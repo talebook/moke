@@ -477,12 +477,13 @@ async function resolveTalebookOnlineSourceOnce(
   }
 
   const contentEncoding = probe.headers.get('content-encoding');
+  const contentLength = probe.headers.get('content-length');
   const contentRange = probe.headers.get('content-range')?.match(FIRST_BYTE_CONTENT_RANGE);
   const size = Number(contentRange?.[1]);
   const etag = probe.headers.get('etag');
   if (
     (contentEncoding && contentEncoding.toLowerCase() !== 'identity') ||
-    probe.headers.get('content-length') !== '1' ||
+    (contentLength !== null && contentLength !== '1') ||
     !Number.isSafeInteger(size) ||
     size <= 0 ||
     !etag ||
@@ -500,13 +501,27 @@ async function resolveTalebookOnlineSourceOnce(
     throw new OnlineReadingError('online.resource_changed', probe.status);
   }
 
-  let firstByte: ArrayBuffer;
+  // A proxy may stream the 206 response without Content-Length. Read at most
+  // the proved range and require EOF before passing the source to Reader.
+  const body = probe.body?.getReader();
+  let receivedBytes = 0;
   try {
-    firstByte = await probe.arrayBuffer();
+    if (body) {
+      while (receivedBytes <= 1) {
+        const { done, value } = await body.read();
+        if (done) break;
+        receivedBytes += value.byteLength;
+      }
+    }
   } catch {
     throw new OnlineReadingError('online.network', probe.status);
+  } finally {
+    if (body) {
+      if (receivedBytes > 1) await body.cancel().catch(() => undefined);
+      body.releaseLock();
+    }
   }
-  if (firstByte.byteLength !== 1) {
+  if (receivedBytes !== 1) {
     throw new OnlineReadingError('online.response_invalid', probe.status, 'range-body');
   }
 

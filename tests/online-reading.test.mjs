@@ -116,6 +116,24 @@ test('online source bootstrap is strict and proves Range with only one body byte
   assert.equal(calls[2].init.headers.Range, 'bytes=0-0');
 });
 
+test('a lengthless 206 probe must contain exactly the byte in Content-Range', async () => {
+  for (const bodyLength of [1, 0, 2]) {
+    const request = async (url, init) => {
+      if (url === BOOTSTRAP) return bootstrapResponse();
+      if (init.method === 'HEAD') return headResponse();
+      const response = rangeResponse({ body: new Uint8Array(bodyLength) });
+      response.headers.delete('content-length');
+      return response;
+    };
+    const source = resolveTalebookOnlineSource(request, SERVER, BOOK_ID);
+    if (bodyLength === 1) {
+      assert.equal((await source).size, 10485760);
+    } else {
+      await assert.rejects(source, { code: 'online.response_invalid', stage: 'range-body' });
+    }
+  }
+});
+
 test('bootstrap cannot authorize a different origin, book, path, query or MIME', async () => {
   const invalidPayloads = [
     bootstrapPayload(`https://evil.example/read/resource/${BOOK_ID}.epub?revision=${REVISION}`),
